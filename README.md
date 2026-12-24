@@ -217,6 +217,12 @@ deleting it: Order ID is `ROW()-2`, so deleting a row would renumber every order
 item name must match as well as the ID, or nothing is touched. To get an order back, use File ->
 Version history in Google Sheets.
 
+### Formulas that keep going
+
+Order ID, Item ID, profit and margin are formulas filled a limited number of rows ahead. When an
+order or charger added from the site lands within 25 rows of the last one, the script copies them,
+the dropdowns and the formatting another 100 rows down.
+
 ### How it is wired
 
 The browser never sees the script URL or the token. It posts to `/api/order` on our own

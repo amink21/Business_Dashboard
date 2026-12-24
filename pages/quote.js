@@ -5,10 +5,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import AppShell from '../components/AppShell';
 import Icon from '../components/Icon';
 import NumberField from '../components/NumberField';
+import PastItems from '../components/PastItems';
 import SegmentedTabs from '../components/SegmentedTabs';
 import { fmtMoney } from '../lib/data';
 import { openCount } from '../lib/home';
-import { normalize, summarize } from '../lib/print';
+import { itemHistory, itemKey, lastLike, matchItems, normalize, summarize } from '../lib/print';
 import { refresh, useSheetData } from '../lib/sheetStore';
 import { normalize as normalizeTesla } from '../lib/tesla';
 
@@ -71,6 +72,27 @@ export default function Quote() {
   const [delivery, setDelivery] = useState(BLANK.delivery);
   const [notes, setNotes] = useState(BLANK.notes);
 
+  // Set by tapping a suggestion: which item, and the order its numbers came from.
+  const [filled, setFilled] = useState(null);
+  const history = useMemo(() => itemHistory(orders), [orders]);
+  const typedKey = itemKey(item);
+  const pastItem = useMemo(() => history.find((h) => h.key === typedKey), [history, typedKey]);
+  const isFilled = Boolean(filled) && filled.key === typedKey;
+  const suggestions = useMemo(
+    () => (isFilled ? [] : matchItems(history, item)),
+    [history, item, isFilled]
+  );
+
+  function fillFrom(entry) {
+    const last = lastLike(entry, delivery);
+    setItem(entry.name);
+    if (last.hrs > 0) setHours(last.hrs);
+    setMaterialCost(last.materialCost);
+    setOtherCost(last.otherCost);
+    if (last.sale > 0) setSalePrice(last.sale);
+    setFilled({ key: entry.key, order: last });
+  }
+
   const [copied, setCopied] = useState(false);
   const [adding, setAdding] = useState(false);
   const [addError, setAddError] = useState(null);
@@ -119,6 +141,7 @@ export default function Quote() {
     setSalePrice(BLANK.salePrice);
     setDelivery(BLANK.delivery);
     setNotes(BLANK.notes);
+    setFilled(null);
   }
 
   async function addToQueue() {
@@ -243,8 +266,15 @@ export default function Quote() {
                   placeholder="e.g. Porsche Spoiler Shelf"
                   value={item}
                   onChange={(e) => setItem(e.target.value)}
+                  autoComplete="off"
                 />
               </label>
+              <PastItems
+                suggestions={suggestions}
+                match={pastItem}
+                filledFrom={isFilled ? filled.order : null}
+                onPick={fillFrom}
+              />
 
               <label className="row">
                 <span className="rLabel">Print time</span>

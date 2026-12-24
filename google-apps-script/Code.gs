@@ -126,6 +126,57 @@ function findHeaderRow(values) {
   return -1;
 }
 
+// Order ID, Item ID, profit and so on are formulas filled in a limited number of
+// rows ahead. When a new entry gets within SPARE_ROWS of the last one, this
+// copies them (with the dropdowns and formatting) another EXTEND_ROWS down.
+// Cells that already hold something are never written over.
+const SPARE_ROWS = 25;
+const EXTEND_ROWS = 100;
+
+function extendFormulas(sheet, idCol, lastNeededRow) {
+  if (idCol === undefined) return 0;
+
+  const maxRows = sheet.getMaxRows();
+  const ids = sheet.getRange(1, idCol + 1, maxRows, 1).getFormulas();
+  let last = 0;
+  for (let i = 0; i < ids.length; i += 1) {
+    if (ids[i][0] !== '') last = i + 1;
+  }
+  if (!last || last - lastNeededRow >= SPARE_ROWS) return 0;
+
+  const end = Math.max(last, lastNeededRow) + EXTEND_ROWS;
+  if (end > maxRows) sheet.insertRowsAfter(maxRows, end - maxRows);
+
+  const width = sheet.getLastColumn();
+  const count = end - last;
+  const template = sheet.getRange(last, 1, 1, width);
+  const target = sheet.getRange(last + 1, 1, count, width);
+  const formulas = template.getFormulas()[0];
+  const existing = target.getValues();
+
+  template.copyTo(target, SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);
+  template.copyTo(target, SpreadsheetApp.CopyPasteType.PASTE_DATA_VALIDATION, false);
+
+  formulas.forEach(function (formula, c) {
+    if (formula === '') return;
+    const source = sheet.getRange(last, c + 1);
+    // One copy per run of empty cells - normally a single run, the whole column.
+    let start = 0;
+    for (let i = 0; i <= count; i += 1) {
+      if (i < count && existing[i][c] === '') continue;
+      if (i > start) {
+        source.copyTo(
+          sheet.getRange(last + 1 + start, c + 1, i - start, 1),
+          SpreadsheetApp.CopyPasteType.PASTE_FORMULA,
+          false
+        );
+      }
+      start = i + 1;
+    }
+  });
+  return count;
+}
+
 function columnMap(headerRow) {
   const map = {};
   headerRow.forEach(function (h, i) {
@@ -248,6 +299,7 @@ function createOrder(p) {
     for (let i = headerIdx + 1; i < values.length; i += 1) {
       if (String(values[i][cols['Item / Model']] || '').trim() !== '') lastRealIdx = i;
     }
+    extendFormulas(sheet, cols['Order ID'], lastRealIdx + 2);
     const targetRow = lastRealIdx + 2; // 0-based values index -> 1-based sheet row, then the next row down
 
     const set = function (name, value) {
@@ -466,6 +518,7 @@ function createTeslaItems(p) {
 
     const today = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
     const supplier = String(p.supplier || '').trim();
+    extendFormulas(sheet, cols['Item ID'], lastRealIdx + 1 + qty);
 
     for (let n = 0; n < qty; n += 1) {
       const targetRow = lastRealIdx + 2 + n;
