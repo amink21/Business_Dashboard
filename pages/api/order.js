@@ -70,6 +70,15 @@ export default async function handler(req, res) {
     return res.status(created.status).json(created.body);
   }
 
+  if (body.action === 'delete') {
+    const item = typeof body.item === 'string' ? body.item.trim() : '';
+    if (!body.orderId) return res.status(400).json({ error: 'Missing orderId.' });
+    if (!item) return res.status(400).json({ error: 'Missing item name.' });
+
+    const removed = await callScript(url, { action: 'deleteOrder', token, orderId: body.orderId, item });
+    return res.status(removed.status).json(removed.body);
+  }
+
   // Status and/or sale price - at least one, either, or both. Editing just the
   // price (no status) is exactly what the Queue screen's price editor sends.
   const { orderId, status, salePrice } = body;

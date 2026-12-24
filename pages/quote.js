@@ -4,8 +4,8 @@ import { useRouter } from 'next/router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import AppShell from '../components/AppShell';
 import Icon from '../components/Icon';
+import NumberField from '../components/NumberField';
 import SegmentedTabs from '../components/SegmentedTabs';
-import Stepper from '../components/Stepper';
 import { fmtMoney } from '../lib/data';
 import { openCount } from '../lib/home';
 import { normalize, summarize } from '../lib/print';
@@ -20,6 +20,7 @@ const DELIVERY_OPTIONS = [
   { id: 'Montreal', label: 'Montreal' },
   { id: 'Ottawa', label: 'Ottawa' },
   { id: 'Delivery (Extra $)', label: 'Delivery' },
+  { id: 'Etsy', label: 'Etsy' },
 ];
 
 // What the print form starts from, and goes back to once a job is added.
@@ -245,43 +246,25 @@ export default function Quote() {
                 />
               </label>
 
-              <div className="row">
+              <label className="row">
                 <span className="rLabel">Print time</span>
-                <Stepper value={hours} onChange={setHours} step={0.5} unit="h" decimals={hours % 1 ? 1 : 0} />
-              </div>
+                <NumberField value={hours} onChange={setHours} suffix="h" />
+              </label>
 
-              <div className="row">
+              <label className="row">
                 <span className="rLabel">Material cost</span>
-                <Stepper
-                  value={materialCost}
-                  onChange={setMaterialCost}
-                  step={0.5}
-                  unit="$"
-                  decimals={materialCost % 1 ? 2 : 0}
-                />
-              </div>
+                <NumberField value={materialCost} onChange={setMaterialCost} prefix="$" />
+              </label>
 
-              <div className="row">
+              <label className="row">
                 <span className="rLabel">Other cost</span>
-                <Stepper
-                  value={otherCost}
-                  onChange={setOtherCost}
-                  step={0.5}
-                  unit="$"
-                  decimals={otherCost % 1 ? 2 : 0}
-                />
-              </div>
+                <NumberField value={otherCost} onChange={setOtherCost} prefix="$" />
+              </label>
 
-              <div className="row">
+              <label className="row">
                 <span className="rLabel">Sale price</span>
-                <Stepper
-                  value={salePrice}
-                  onChange={setSalePrice}
-                  step={5}
-                  unit="$"
-                  decimals={salePrice % 1 ? 2 : 0}
-                />
-              </div>
+                <NumberField value={salePrice} onChange={setSalePrice} prefix="$" />
+              </label>
 
               <label className="row last">
                 <span className="rLabel">Notes</span>
@@ -341,7 +324,7 @@ export default function Quote() {
                 type="button"
                 className="btn solid"
                 onClick={addToQueue}
-                disabled={!item.trim() || !(salePrice > 0) || adding || firstLoad}
+                disabled={!item.trim() || !(hours > 0) || !(salePrice > 0) || adding || firstLoad}
               >
                 {adding ? 'Adding…' : 'Add to queue'}
               </button>
@@ -384,26 +367,15 @@ export default function Quote() {
                 </datalist>
               </label>
 
-              <div className="row">
+              <label className="row">
                 <span className="rLabel">Quantity</span>
-                <Stepper
-                  value={quantity}
-                  onChange={(v) => setQuantity(Math.max(1, Math.round(v)))}
-                  step={1}
-                  unit="×"
-                />
-              </div>
+                <NumberField value={quantity} onChange={setQuantity} prefix="×" whole />
+              </label>
 
-              <div className="row last">
+              <label className="row last">
                 <span className="rLabel">Price each</span>
-                <Stepper
-                  value={purchasePrice}
-                  onChange={setPurchasePrice}
-                  step={5}
-                  unit="$"
-                  decimals={purchasePrice % 1 ? 2 : 0}
-                />
-              </div>
+                <NumberField value={purchasePrice} onChange={setPurchasePrice} prefix="$" />
+              </label>
             </section>
 
             <section className="result">
@@ -429,7 +401,9 @@ export default function Quote() {
               type="button"
               className="btn solid full"
               onClick={addStock}
-              disabled={!product.trim() || !(purchasePrice > 0) || stocking || firstLoad}
+              disabled={
+                !product.trim() || !(purchasePrice > 0) || !(quantity >= 1 && quantity <= 100) || stocking || firstLoad
+              }
             >
               {stocking ? 'Adding…' : `Add ${quantity} to inventory`}
             </button>

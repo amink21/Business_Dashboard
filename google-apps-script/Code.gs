@@ -72,6 +72,8 @@ function handle(e) {
         return json(updateOrder(p));
       case 'createOrder':
         return json(createOrder(p));
+      case 'deleteOrder':
+        return json(deleteOrder(p));
       case 'updateTeslaItem':
         return json(updateTeslaItem(p));
       case 'createTeslaItems':
@@ -262,7 +264,8 @@ function createOrder(p) {
     set('Other Costs', toNumber(p.otherCost));
     set('Sale Price', sale);
     set('Status', 'Need to Print');
-    set('Platform', 'Facebook');
+    // Etsy is both where the order came from and how it ships.
+    set('Platform', p.delivery === 'Etsy' ? 'Etsy' : 'Facebook');
     if (p.delivery) set('Delivery', String(p.delivery));
     if (p.notes) set('Notes', String(p.notes).trim());
 
@@ -274,6 +277,67 @@ function createOrder(p) {
       cols['Order ID'] !== undefined ? String(sheet.getRange(targetRow, cols['Order ID'] + 1).getValue() || '') : '';
 
     return { ok: true, orderId: orderId, row: targetRow };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// Removes one print order by emptying its row, never by deleting the row.
+// Order ID is a formula built from the row number, so deleting a row would
+// silently renumber every order below it. Emptying the typed-in cells makes the
+// ID go blank on its own and leaves formulas, dropdowns and every other order
+// exactly as they were.
+//
+// The item name has to match as well as the ID: this can't be undone from the
+// site, so if rows were moved by hand since the page loaded, refuse.
+function deleteOrder(p) {
+  const orderId = String(p.orderId || '').trim();
+  if (!orderId) return { error: 'Missing orderId' };
+  const item = String(p.item || '').trim();
+  if (!item) return { error: 'Missing item' };
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+
+  try {
+    const sheet = SpreadsheetApp.openById(SHEET_ID).getSheetByName(ORDERS_TAB);
+    if (!sheet) return { error: 'Tab "' + ORDERS_TAB + '" not found' };
+
+    // Display values, because that is the text the site was given.
+    const values = sheet.getDataRange().getDisplayValues();
+    const headerIdx = findHeaderRow(values);
+    if (headerIdx === -1) return { error: 'Could not find a header row' };
+
+    const cols = columnMap(values[headerIdx]);
+    if (cols['Order ID'] === undefined || cols['Item / Model'] === undefined) {
+      return { error: 'Sheet is missing an "Order ID" or "Item / Model" column' };
+    }
+
+    let rowIdx = -1;
+    for (let i = headerIdx + 1; i < values.length; i += 1) {
+      if (String(values[i][cols['Order ID']]).trim() === orderId) {
+        rowIdx = i;
+        break;
+      }
+    }
+    if (rowIdx === -1) return { error: 'No order with id ' + orderId };
+
+    // The site shows a blank item as "Untitled".
+    const found = String(values[rowIdx][cols['Item / Model']]).trim() || 'Untitled';
+    if (found !== item) {
+      return { error: orderId + ' is now "' + found + '" in the sheet, so nothing was removed. Refresh and try again.' };
+    }
+
+    const sheetRow = rowIdx + 1;
+    const formulas = sheet.getRange(sheetRow, 1, 1, values[headerIdx].length).getFormulas()[0];
+    Object.keys(cols).forEach(function (name) {
+      const c = cols[name];
+      if (formulas[c] === '') sheet.getRange(sheetRow, c + 1).clearContent();
+    });
+
+    SpreadsheetApp.flush();
+
+    return { ok: true, orderId: orderId, row: sheetRow };
   } finally {
     lock.releaseLock();
   }

@@ -210,6 +210,13 @@ writing isn't configured.
 Then the status pill on each payment row becomes a picker. Choosing a status updates the row
 on screen immediately, writes to the sheet, and rolls back with an error if the sheet refuses.
 
+### Removing a print order
+
+Queue -> Details -> Remove order, then confirm. The script empties the order's row rather than
+deleting it: Order ID is `ROW()-2`, so deleting a row would renumber every order below it. The
+item name must match as well as the ID, or nothing is touched. To get an order back, use File ->
+Version history in Google Sheets.
+
 ### How it is wired
 
 The browser never sees the script URL or the token. It posts to `/api/order` on our own

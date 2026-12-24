@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import PriceEditor from './PriceEditor';
 import { fmtDate, fmtMoney } from '../lib/data';
 
@@ -12,7 +13,8 @@ const NEXT = {
   'Waiting for Pickup': { label: 'Mark picked up', status: 'Completed' },
 };
 
-export default function QueueCard({ order, expanded, onToggle, onAdvance, onEditPrice, saving }) {
+export default function QueueCard({ order, expanded, onToggle, onAdvance, onEditPrice, onRemove, saving }) {
+  const [confirming, setConfirming] = useState(false);
   const next = order.id ? NEXT[order.status] : null;
   const age = daysSince(order.date);
 
@@ -58,11 +60,39 @@ export default function QueueCard({ order, expanded, onToggle, onAdvance, onEdit
             <span>{fmtMoney(order.cost, true)}</span>
           </div>
           {order.notes && <div className="notes">{order.notes}</div>}
+          {order.id &&
+            (confirming ? (
+              <div className="confirm" role="group" aria-label="Confirm removal">
+                <p>
+                  Remove {order.id} from your sheet? You can’t undo this here.
+                  {order.kind === 'completed' && ` Its ${fmtMoney(order.profit, true)} profit will leave your totals.`}
+                </p>
+                <div className="actions">
+                  <button type="button" className="btn ghost" onClick={() => setConfirming(false)}>
+                    Keep it
+                  </button>
+                  <button type="button" className="btn danger" disabled={saving} onClick={onRemove}>
+                    Yes, remove
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <button type="button" className="remove" disabled={saving} onClick={() => setConfirming(true)}>
+                Remove order
+              </button>
+            ))}
         </div>
       )}
 
       <div className="actions">
-        <button type="button" className="btn ghost" onClick={onToggle}>
+        <button
+          type="button"
+          className="btn ghost"
+          onClick={() => {
+            setConfirming(false);
+            onToggle();
+          }}
+        >
           {expanded ? 'Hide' : 'Details'}
         </button>
         {next && (
@@ -204,6 +234,26 @@ export default function QueueCard({ order, expanded, onToggle, onAdvance, onEdit
           background: var(--ink);
           color: #0a0a0b;
           border: none;
+        }
+        .btn.danger {
+          background: rgba(208, 59, 59, 0.14);
+          border: 1px solid rgba(208, 59, 59, 0.35);
+          color: var(--critical);
+        }
+        .remove {
+          align-self: flex-start;
+          background: none;
+          border: none;
+          color: var(--critical);
+          font-size: 12.5px;
+          font-weight: 600;
+          padding: 10px 12px 8px 0;
+        }
+        .confirm p {
+          margin: 8px 0 0;
+          font-size: 12.5px;
+          line-height: 1.4;
+          color: var(--ink);
         }
         .btn.solid:disabled {
           opacity: 0.5;

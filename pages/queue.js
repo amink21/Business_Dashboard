@@ -10,7 +10,7 @@ import Skeleton from '../components/Skeleton';
 import { fmtMoney } from '../lib/data';
 import { openCount } from '../lib/home';
 import { normalize as normalizePrint, queueBucket } from '../lib/print';
-import { saveRow, useSheetData } from '../lib/sheetStore';
+import { removeRow, saveRow, useSheetData } from '../lib/sheetStore';
 import { normalize as normalizeTesla, teslaBucket } from '../lib/tesla';
 
 const HUSTLES = [
@@ -136,13 +136,10 @@ export default function Queue() {
   }
 
   // Both hustles write through the same shape - POST, PIN retry on 401 - just
-  // to a different endpoint. saveRow handles the optimistic update and rollback.
-  async function saveWrite(kind, idValue, body) {
+  // to a different endpoint. The store handles the optimistic update and
+  // rollback; `run` is whichever of its writes this is.
+  async function sendWrite(kind, idValue, body, run) {
     const url = kind === 'print' ? '/api/order' : '/api/tesla';
-    const patch = {
-      ...(body.status !== undefined ? { Status: body.status } : {}),
-      ...(body.salePrice !== undefined ? { 'Sale Price': body.salePrice } : {}),
-    };
 
     const post = (pin) =>
       fetch(url, {
@@ -181,12 +178,27 @@ export default function Queue() {
     setSavingKey(idValue);
     setWriteError(null);
     try {
-      await saveRow(kind, idValue, patch, send);
+      await run(send);
     } catch (e) {
       setWriteError(e.message);
     } finally {
       setSavingKey(null);
     }
+  }
+
+  function saveWrite(kind, idValue, body) {
+    const patch = {
+      ...(body.status !== undefined ? { Status: body.status } : {}),
+      ...(body.salePrice !== undefined ? { 'Sale Price': body.salePrice } : {}),
+    };
+    return sendWrite(kind, idValue, body, (send) => saveRow(kind, idValue, patch, send));
+  }
+
+  function removeOrder(o) {
+    setExpanded(null);
+    return sendWrite('print', o.id, { action: 'delete', orderId: o.id, item: o.item }, (send) =>
+      removeRow('print', o.id, send)
+    );
   }
 
   return (
@@ -247,6 +259,7 @@ export default function Queue() {
                     onToggle={() => setExpanded((cur) => (cur === o.id ? null : o.id))}
                     onAdvance={(status) => saveWrite('print', o.id, { orderId: o.id, status })}
                     onEditPrice={(price) => saveWrite('print', o.id, { orderId: o.id, salePrice: price })}
+                    onRemove={() => removeOrder(o)}
                     saving={savingKey === o.id}
                   />
                 ))}
