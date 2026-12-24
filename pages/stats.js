@@ -26,6 +26,7 @@ import {
 } from '../lib/data';
 import { openCount } from '../lib/home';
 import { lookupMetric, monthlyStack as printMonthly, normalize as normalizePrint, pipelineBars, summarize as summarizePrint } from '../lib/print';
+import { loadSummary, refresh, useSheetData } from '../lib/sheetStore';
 import { monthlyStack as teslaMonthly, normalize as normalizeTesla, stockBars, summarize as summarizeTesla } from '../lib/tesla';
 
 function chargerTiles(stats, prev, spark) {
@@ -64,11 +65,7 @@ function printTiles(stats, prev, spark, equipment) {
 
 export default function Stats() {
   const router = useRouter();
-  const [rawPrint, setRawPrint] = useState([]);
-  const [rawTesla, setRawTesla] = useState([]);
-  const [equipment, setEquipment] = useState(undefined);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const { rawPrint, rawTesla, summaryRows, loading, error, syncedAt } = useSheetData();
 
   const [hustle, setHustle] = useState('chargers');
   const [rangeId, setRangeId] = useState('all');
@@ -80,37 +77,15 @@ export default function Stats() {
     }
   }, [router.query.tab]);
 
-  async function load() {
-    setLoading(true);
-    setError(null);
-    try {
-      const [p, t] = await Promise.all([
-        fetch('/api/sheet?tab=print'),
-        fetch('/api/sheet?tab=tesla'),
-      ]);
-      const [pData, tData] = await Promise.all([p.json(), t.json()]);
-      if (!p.ok) throw new Error(pData.error || 'Failed to load prints');
-      if (!t.ok) throw new Error(tData.error || 'Failed to load chargers');
-      setRawPrint(pData);
-      setRawTesla(tData);
-
-      try {
-        const sum = await fetch('/api/sheet?tab=printSummary&raw=1');
-        const body = await sum.json();
-        setEquipment(sum.ok ? lookupMetric(body.rows, 'Total Equipment & Filament Spent') : null);
-      } catch {
-        setEquipment(null);
-      }
-    } catch (e) {
-      setError(e.message);
-    } finally {
-      setLoading(false);
-    }
-  }
-
   useEffect(() => {
-    load();
-  }, []);
+    loadSummary();
+  }, [syncedAt]);
+
+  // undefined while the summary tab is still being read, null if it can't be
+  const equipment = useMemo(
+    () => summaryRows && lookupMetric(summaryRows, 'Total Equipment & Filament Spent'),
+    [summaryRows]
+  );
 
   const orders = useMemo(() => normalizePrint(rawPrint), [rawPrint]);
   const items = useMemo(() => normalizeTesla(rawTesla), [rawTesla]);
@@ -239,7 +214,7 @@ export default function Stats() {
         kicker={hustle === 'chargers' ? 'CHARGER DESK' : 'PRINT LAB'}
         title="Stats"
         queueBadge={queueBadge}
-        actions={<IconButton name="refresh" label="Refresh" onClick={load} disabled={loading} />}
+        actions={<IconButton name="refresh" label="Refresh" onClick={refresh} disabled={loading} />}
       >
         {error && <div className="error">{error}</div>}
 

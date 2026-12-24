@@ -115,7 +115,9 @@ export default async function handler(req, res) {
       );
     }
 
-    res.setHeader('Cache-Control', 's-maxage=15, stale-while-revalidate=59');
+    // Never cached in between: a refresh right after adding an order has to see
+    // that order. lib/sheetStore.js is what keeps the number of requests down.
+    res.setHeader('Cache-Control', 'private, no-store');
 
     // Summary tabs are laid out as labelled cells, not as a table with one header
     // row, so they come back as raw rows for the caller to look up by label.

@@ -1,5 +1,6 @@
 import Head from 'next/head';
-import { useEffect, useMemo, useState } from 'react';
+import { useRouter } from 'next/router';
+import { useMemo, useState } from 'react';
 import AppShell from '../components/AppShell';
 import ChargerCard from '../components/ChargerCard';
 import IconButton from '../components/IconButton';
@@ -9,6 +10,7 @@ import Skeleton from '../components/Skeleton';
 import { fmtMoney } from '../lib/data';
 import { openCount } from '../lib/home';
 import { normalize as normalizePrint, queueBucket } from '../lib/print';
+import { saveRow, useSheetData } from '../lib/sheetStore';
 import { normalize as normalizeTesla, teslaBucket } from '../lib/tesla';
 
 const HUSTLES = [
@@ -57,10 +59,8 @@ const CHARGER_SUMMARY = {
 };
 
 export default function Queue() {
-  const [rawPrint, setRawPrint] = useState([]);
-  const [rawTesla, setRawTesla] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const router = useRouter();
+  const { rawPrint, rawTesla, loading, error } = useSheetData();
   const [writeError, setWriteError] = useState(null);
 
   const [hustle, setHustle] = useState('prints');
@@ -69,30 +69,6 @@ export default function Queue() {
   const [productFilter, setProductFilter] = useState('all');
   const [expanded, setExpanded] = useState(null);
   const [savingKey, setSavingKey] = useState(null);
-
-  async function load() {
-    setLoading(true);
-    setError(null);
-    try {
-      const [p, t] = await Promise.all([
-        fetch('/api/sheet?tab=print'),
-        fetch('/api/sheet?tab=tesla'),
-      ]);
-      const [pData, tData] = await Promise.all([p.json(), t.json()]);
-      if (!p.ok) throw new Error(pData.error || 'Failed to load prints');
-      if (!t.ok) throw new Error(tData.error || 'Failed to load chargers');
-      setRawPrint(pData);
-      setRawTesla(tData);
-    } catch (e) {
-      setError(e.message);
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  useEffect(() => {
-    load();
-  }, []);
 
   const orders = useMemo(() => normalizePrint(rawPrint), [rawPrint]);
   const items = useMemo(() => normalizeTesla(rawTesla), [rawTesla]);
@@ -159,30 +135,14 @@ export default function Queue() {
     setProductFilter('all');
   }
 
-  // Both hustles write through the same shape - optimistic local update, POST,
-  // PIN retry on 401, rollback on failure - just to a different endpoint and
-  // id column. One function instead of four near-identical copies.
+  // Both hustles write through the same shape - POST, PIN retry on 401 - just
+  // to a different endpoint. saveRow handles the optimistic update and rollback.
   async function saveWrite(kind, idValue, body) {
-    const isPrint = kind === 'print';
-    const url = isPrint ? '/api/order' : '/api/tesla';
-    const idColumn = isPrint ? 'Order ID' : 'Item ID';
-    const setRaw = isPrint ? setRawPrint : setRawTesla;
-
-    let previous;
-    setSavingKey(idValue);
-    setWriteError(null);
-    setRaw((rows) => {
-      previous = rows;
-      return rows.map((r) =>
-        r[idColumn] === idValue
-          ? {
-              ...r,
-              ...(body.status !== undefined ? { Status: body.status } : {}),
-              ...(body.salePrice !== undefined ? { 'Sale Price': body.salePrice } : {}),
-            }
-          : r
-      );
-    });
+    const url = kind === 'print' ? '/api/order' : '/api/tesla';
+    const patch = {
+      ...(body.status !== undefined ? { Status: body.status } : {}),
+      ...(body.salePrice !== undefined ? { 'Sale Price': body.salePrice } : {}),
+    };
 
     const post = (pin) =>
       fetch(url, {
@@ -194,7 +154,7 @@ export default function Queue() {
         body: JSON.stringify(body),
       });
 
-    try {
+    async function send() {
       let stored = null;
       try {
         stored = window.localStorage.getItem('dashboardPin');
@@ -216,8 +176,13 @@ export default function Queue() {
 
       const resBody = await res.json();
       if (!res.ok) throw new Error(resBody.error || 'Could not save.');
+    }
+
+    setSavingKey(idValue);
+    setWriteError(null);
+    try {
+      await saveRow(kind, idValue, patch, send);
     } catch (e) {
-      setRaw(previous);
       setWriteError(e.message);
     } finally {
       setSavingKey(null);
@@ -238,7 +203,7 @@ export default function Queue() {
           <IconButton
             name="plus"
             label={hustle === 'prints' ? 'Add a job from a quote' : 'Log new charger stock'}
-            onClick={() => window.location.assign(hustle === 'prints' ? '/quote' : '/quote?tab=chargers')}
+            onClick={() => router.push(hustle === 'prints' ? '/quote' : '/quote?tab=chargers')}
           />
         }
       >

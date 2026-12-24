@@ -3,16 +3,16 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import Shell from '../components/Shell';
 import { printLog, teslaLog } from '../lib/console';
 import { normalize as normalizePrint } from '../lib/print';
+import { refresh, useSheetData } from '../lib/sheetStore';
 import { normalize as normalizeTesla } from '../lib/tesla';
 
 const STATUS_TONE = { 200: 'ok', 201: 'ok', 202: 'pending', 402: 'fail' };
 const STREAM_MS = 90;
 
 export default function ApiConsole() {
-  const [print, setPrint] = useState([]);
-  const [tesla, setTesla] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const { rawPrint, rawTesla, loading, error } = useSheetData();
+  const print = useMemo(() => printLog(normalizePrint(rawPrint)), [rawPrint]);
+  const tesla = useMemo(() => teslaLog(normalizeTesla(rawTesla)), [rawTesla]);
 
   const [source, setSource] = useState('all');
   const [query, setQuery] = useState('');
@@ -20,29 +20,6 @@ export default function ApiConsole() {
   const [shown, setShown] = useState(0);
   const [streaming, setStreaming] = useState(true);
   const timer = useRef(null);
-
-  async function load() {
-    setLoading(true);
-    setError(null);
-    try {
-      const [p, t] = await Promise.all([
-        fetch('/api/sheet?tab=print').then((r) => r.json()),
-        fetch('/api/sheet?tab=tesla').then((r) => r.json()),
-      ]);
-      if (p.error) throw new Error(p.error);
-      if (t.error) throw new Error(t.error);
-      setPrint(printLog(normalizePrint(p)));
-      setTesla(teslaLog(normalizeTesla(t)));
-    } catch (e) {
-      setError(e.message);
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  useEffect(() => {
-    load();
-  }, []);
 
   const lines = useMemo(() => {
     const merged =
@@ -85,7 +62,7 @@ export default function ApiConsole() {
         <title>API console</title>
       </Head>
 
-      <Shell path="/console" loading={loading} onRefresh={load}>
+      <Shell path="/console" loading={loading} onRefresh={refresh}>
         {error && <div className="error">{error}</div>}
 
         <div className="bar">

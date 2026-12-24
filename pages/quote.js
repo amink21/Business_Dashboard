@@ -1,7 +1,7 @@
 import Head from 'next/head';
 import Link from 'next/link';
 import { useRouter } from 'next/router';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import AppShell from '../components/AppShell';
 import Icon from '../components/Icon';
 import SegmentedTabs from '../components/SegmentedTabs';
@@ -9,6 +9,7 @@ import Stepper from '../components/Stepper';
 import { fmtMoney } from '../lib/data';
 import { openCount } from '../lib/home';
 import { normalize, summarize } from '../lib/print';
+import { refresh, useSheetData } from '../lib/sheetStore';
 import { normalize as normalizeTesla } from '../lib/tesla';
 
 const HUSTLES = [
@@ -20,6 +21,18 @@ const DELIVERY_OPTIONS = [
   { id: 'Ottawa', label: 'Ottawa' },
   { id: 'Delivery (Extra $)', label: 'Delivery' },
 ];
+
+// What the print form starts from, and goes back to once a job is added.
+const BLANK = {
+  customer: '',
+  item: '',
+  hours: 7,
+  materialCost: 3,
+  otherCost: 0,
+  salePrice: 40,
+  delivery: 'Montreal',
+  notes: '',
+};
 
 function computeQuote({ hours, materialCost, otherCost, salePrice }) {
   const keep = salePrice - materialCost - otherCost;
@@ -39,28 +52,8 @@ export default function Quote() {
 
   // Shared between both sides - both need the full print+charger picture for
   // the queue badge, and the print side also needs it for its rate history.
-  const [rawPrint, setRawPrint] = useState([]);
-  const [rawTesla, setRawTesla] = useState([]);
-  const [loading, setLoading] = useState(true);
-
-  async function load() {
-    setLoading(true);
-    try {
-      const [p, t] = await Promise.all([
-        fetch('/api/sheet?tab=print'),
-        fetch('/api/sheet?tab=tesla'),
-      ]);
-      const [pData, tData] = await Promise.all([p.json(), t.json()]);
-      if (p.ok) setRawPrint(pData);
-      if (t.ok) setRawTesla(tData);
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  useEffect(() => {
-    load();
-  }, []);
+  const { rawPrint, rawTesla, loading, syncedAt } = useSheetData();
+  const firstLoad = loading && !syncedAt;
 
   const orders = useMemo(() => normalize(rawPrint), [rawPrint]);
   const items = useMemo(() => normalizeTesla(rawTesla), [rawTesla]);
@@ -68,19 +61,22 @@ export default function Quote() {
   const queueBadge = useMemo(() => openCount(orders, items), [orders, items]);
 
   // ---------------------------------------------------------------- Prints
-  const [customer, setCustomer] = useState('');
-  const [item, setItem] = useState('');
-  const [hours, setHours] = useState(7);
-  const [materialCost, setMaterialCost] = useState(3);
-  const [otherCost, setOtherCost] = useState(0);
-  const [salePrice, setSalePrice] = useState(40);
-  const [delivery, setDelivery] = useState('Montreal');
-  const [notes, setNotes] = useState('');
+  const [customer, setCustomer] = useState(BLANK.customer);
+  const [item, setItem] = useState(BLANK.item);
+  const [hours, setHours] = useState(BLANK.hours);
+  const [materialCost, setMaterialCost] = useState(BLANK.materialCost);
+  const [otherCost, setOtherCost] = useState(BLANK.otherCost);
+  const [salePrice, setSalePrice] = useState(BLANK.salePrice);
+  const [delivery, setDelivery] = useState(BLANK.delivery);
+  const [notes, setNotes] = useState(BLANK.notes);
 
   const [copied, setCopied] = useState(false);
   const [adding, setAdding] = useState(false);
   const [addError, setAddError] = useState(null);
-  const [addedId, setAddedId] = useState(null);
+  const [added, setAdded] = useState(null);
+  // State only updates on the next render, so two quick taps would both see
+  // adding === false. A ref changes immediately.
+  const addLock = useRef(false);
 
   const q = useMemo(
     () => computeQuote({ hours, materialCost, otherCost, salePrice }),
@@ -113,11 +109,23 @@ export default function Quote() {
     }
   }
 
+  function resetPrintForm() {
+    setCustomer(BLANK.customer);
+    setItem(BLANK.item);
+    setHours(BLANK.hours);
+    setMaterialCost(BLANK.materialCost);
+    setOtherCost(BLANK.otherCost);
+    setSalePrice(BLANK.salePrice);
+    setDelivery(BLANK.delivery);
+    setNotes(BLANK.notes);
+  }
+
   async function addToQueue() {
-    if (!item.trim() || adding) return;
+    if (!item.trim() || addLock.current) return;
+    addLock.current = true;
     setAdding(true);
     setAddError(null);
-    setAddedId(null);
+    setAdded(null);
     try {
       const res = await fetch('/api/order', {
         method: 'POST',
@@ -136,10 +144,13 @@ export default function Quote() {
       });
       const body = await res.json();
       if (!res.ok) throw new Error(body.error || 'Could not add to queue.');
-      setAddedId(body.orderId || 'the queue');
+      setAdded({ item: item.trim(), id: body.orderId });
+      resetPrintForm();
+      refresh({ force: true });
     } catch (e) {
       setAddError(e.message);
     } finally {
+      addLock.current = false;
       setAdding(false);
     }
   }
@@ -186,6 +197,7 @@ export default function Quote() {
       setStockedCount(body.count || quantity);
       setProduct('');
       setQuantity(1);
+      refresh({ force: true });
     } catch (e) {
       setStockError(e.message);
     } finally {
@@ -314,9 +326,9 @@ export default function Quote() {
             </section>
 
             {addError && <div className="error">{addError}</div>}
-            {addedId && (
-              <div className="success">
-                Added as {addedId}. <Link href="/queue">View in Queue →</Link>
+            {added && (
+              <div className="success" role="status">
+                {added.item} was added to the queue{added.id ? ` as ${added.id}` : ''}. <Link href="/queue">View in Queue →</Link>
               </div>
             )}
 
@@ -329,7 +341,7 @@ export default function Quote() {
                 type="button"
                 className="btn solid"
                 onClick={addToQueue}
-                disabled={!item.trim() || !(salePrice > 0) || adding || loading}
+                disabled={!item.trim() || !(salePrice > 0) || adding || firstLoad}
               >
                 {adding ? 'Adding…' : 'Add to queue'}
               </button>
@@ -417,7 +429,7 @@ export default function Quote() {
               type="button"
               className="btn solid full"
               onClick={addStock}
-              disabled={!product.trim() || !(purchasePrice > 0) || stocking || loading}
+              disabled={!product.trim() || !(purchasePrice > 0) || stocking || firstLoad}
             >
               {stocking ? 'Adding…' : `Add ${quantity} to inventory`}
             </button>

@@ -102,7 +102,13 @@ rather than pretending it just synced.
 in row 1 ("3D PRINT ORDER TRACKER"), so row 2 holds the real column headers. The route
 resolves the tab name to its `gid`, pulls the raw CSV export, then treats the first row with
 more than one filled cell as the header row - so the banner is skipped without hardcoding
-"skip row 1". Responses are cached for 15 seconds so rapid refreshes don't hammer Google.
+"skip row 1". Responses are never cached on
+the server, so a refresh right after a write always sees it.
+
+The pages don't call that route themselves. `lib/sheetStore.js` keeps one copy of both tabs in
+memory and every page reads from it, so switching tabs doesn't download anything. It refreshes
+in the background when you come back to the app, after every write, and when you open a page
+with a copy more than a minute old.
 
 ## What's on each tab
 
@@ -299,6 +305,7 @@ lib/data.js     shared: parsing, date ranges, cumulative + spark series, formatt
 lib/print.js    3D print orders: normalize, summarize, monthly stack, pipeline
 lib/tesla.js    charger inventory: normalize, summarize, monthly stack, stock
 lib/alerts.js   the pool of real moments the lock-screen alert draws from
+lib/sheetStore.js  the shared copy of the sheet: loading, refreshing, optimistic edits
 lib/wrapped.js  the twelve story cards, built from both hustles
 lib/console.js  sheet rows rendered as API traffic
 components/     Shell (chrome + tabs), FilterRow, VolumePanel, VolumeChart/Table,

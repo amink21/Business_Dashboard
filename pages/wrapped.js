@@ -3,15 +3,15 @@ import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { buildCards } from '../lib/wrapped';
 import { normalize as normalizePrint } from '../lib/print';
+import { useSheetData } from '../lib/sheetStore';
 import { normalize as normalizeTesla } from '../lib/tesla';
 
 const CARD_MS = 5200;
 
 export default function Wrapped() {
-  const [orders, setOrders] = useState([]);
-  const [items, setItems] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const { rawPrint, rawTesla, loading, error } = useSheetData();
+  const orders = useMemo(() => normalizePrint(rawPrint), [rawPrint]);
+  const items = useMemo(() => normalizeTesla(rawTesla), [rawTesla]);
 
   const [index, setIndex] = useState(0);
   const [paused, setPaused] = useState(false);
@@ -19,27 +19,9 @@ export default function Wrapped() {
   const started = useRef(0);
   const frame = useRef(null);
 
-  useEffect(() => {
-    (async () => {
-      try {
-        const [p, t] = await Promise.all([
-          fetch('/api/sheet?tab=print').then((r) => r.json()),
-          fetch('/api/sheet?tab=tesla').then((r) => r.json()),
-        ]);
-        if (p.error) throw new Error(p.error);
-        if (t.error) throw new Error(t.error);
-        setOrders(normalizePrint(p));
-        setItems(normalizeTesla(t));
-      } catch (e) {
-        setError(e.message);
-      } finally {
-        setLoading(false);
-      }
-    })();
-  }, []);
-
   const cards = useMemo(() => buildCards(orders, items), [orders, items]);
-  const card = cards[index];
+  // A background refresh can leave fewer cards than there were.
+  const card = cards[Math.min(index, cards.length - 1)];
 
   const go = useCallback(
     (delta) => {
@@ -92,7 +74,7 @@ export default function Wrapped() {
     return () => window.removeEventListener('keydown', onKey);
   }, [go]);
 
-  if (error) {
+  if (error && !cards.length) {
     return (
       <Frame>
         <p className="msg">{error}</p>
@@ -100,7 +82,7 @@ export default function Wrapped() {
     );
   }
 
-  if (loading || !cards.length) {
+  if (!cards.length) {
     return (
       <Frame>
         <p className="msg">{loading ? 'Counting it up…' : 'Nothing to wrap yet.'}</p>

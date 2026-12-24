@@ -16,6 +16,7 @@ import { fmtMoney, inBounds, rangeBounds } from '../lib/data';
 import { printAlerts, teslaAlerts } from '../lib/alerts';
 import { combineMonthly, combineStats, latestActivity, needsYou, openCount } from '../lib/home';
 import { monthlyStack as printMonthlyStack, normalize as normalizePrint, summarize as summarizePrint } from '../lib/print';
+import { refresh, useSheetData } from '../lib/sheetStore';
 import { monthlyStack as teslaMonthlyStack, normalize as normalizeTesla, summarize as summarizeTesla } from '../lib/tesla';
 import { useCountUp } from '../lib/useCountUp';
 
@@ -25,12 +26,7 @@ const CHARGERS_PRINTS_SERIES = [
 ];
 
 export default function Home() {
-  const [rawPrint, setRawPrint] = useState([]);
-  const [rawTesla, setRawTesla] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [syncedAt, setSyncedAt] = useState(null);
-  const [stale, setStale] = useState(false);
+  const { rawPrint, rawTesla, loading, error, syncedAt, stale } = useSheetData();
   const [rangeId, setRangeId] = useState('all');
   const [nonce, setNonce] = useState(0);
   const [kicker, setKicker] = useState('');
@@ -41,32 +37,6 @@ export default function Home() {
         .toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })
         .toUpperCase()
     );
-  }, []);
-
-  async function load() {
-    setLoading(true);
-    setError(null);
-    try {
-      const [p, t] = await Promise.all([
-        fetch('/api/sheet?tab=print'),
-        fetch('/api/sheet?tab=tesla'),
-      ]);
-      setStale(p.headers.get('x-from-cache') === '1' || t.headers.get('x-from-cache') === '1');
-      const [pData, tData] = await Promise.all([p.json(), t.json()]);
-      if (!p.ok) throw new Error(pData.error || 'Failed to load prints');
-      if (!t.ok) throw new Error(tData.error || 'Failed to load chargers');
-      setRawPrint(pData);
-      setRawTesla(tData);
-      setSyncedAt(new Date());
-    } catch (e) {
-      setError(e.message);
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  useEffect(() => {
-    load();
   }, []);
 
   const orders = useMemo(() => normalizePrint(rawPrint), [rawPrint]);
@@ -117,7 +87,7 @@ export default function Home() {
         title="Hustle Desk"
         onAlert={() => setNonce((n) => n + 1)}
         queueBadge={queueBadge}
-        actions={<IconButton name="refresh" label="Refresh" onClick={load} disabled={loading} />}
+        actions={<IconButton name="refresh" label="Refresh" onClick={refresh} disabled={loading} />}
       >
         {error && <div className="error">{error}</div>}
 
