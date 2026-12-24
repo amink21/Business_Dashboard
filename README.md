@@ -146,8 +146,8 @@ side is still selling, so its shorter ranges are populated.
 
 ## Year-end report
 
-Stats -> Year-end report builds a PDF in the browser: totals, month by month, breakdowns, and
-every sale. `lib/report.js` works out the numbers and `lib/reportPdf.js` draws them. Prints are
+Stats -> Year-end report builds a PDF in the browser: two pages of totals, charts and
+breakdowns, with no individual sales or customers. `lib/report.js` works out the numbers and `lib/reportPdf.js` draws them. Prints are
 dated by order date (the sheet has no completion date), chargers by sale date. Sales missing a
 price or date are left out and named in the report.
 
@@ -166,7 +166,7 @@ Project → Settings → Environment Variables.
 
 ### What it does
 
-`middleware.js` gates every page **and** `/api/sheet` and `/api/order`. Gating only the pages
+`proxy.js` (what Next.js used to call middleware) gates every page **and** `/api/sheet` and `/api/order`. Gating only the pages
 would be decoration: `curl yoursite/api/sheet?tab=print` would still hand over the entire
 sheet. Left open are the login screen itself, `/api/login`, and the files an installed PWA
 fetches before it has a session (`manifest.webmanifest`, `sw.js`, `icons/`).

@@ -15,7 +15,7 @@ export const config = {
   ],
 };
 
-export async function middleware(request) {
+export async function proxy(request) {
   const password = process.env.DASHBOARD_PASSWORD;
 
   // No password configured means the dashboard is deliberately open, which is
