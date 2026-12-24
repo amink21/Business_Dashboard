@@ -1,15 +1,16 @@
 import Head from 'next/head';
 import { useRouter } from 'next/router';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import AppShell from '../components/AppShell';
 import ChargerCard from '../components/ChargerCard';
+import Icon from '../components/Icon';
 import IconButton from '../components/IconButton';
 import QueueCard from '../components/QueueCard';
 import SegmentedTabs from '../components/SegmentedTabs';
 import Skeleton from '../components/Skeleton';
 import { fmtMoney } from '../lib/data';
 import { openCount } from '../lib/home';
-import { normalize as normalizePrint, queueBucket } from '../lib/print';
+import { normalize as normalizePrint, queueBucket, searchOrders } from '../lib/print';
 import { removeRow, saveRow, useSheetData } from '../lib/sheetStore';
 import { normalize as normalizeTesla, teslaBucket } from '../lib/tesla';
 
@@ -22,6 +23,7 @@ const PRINT_TABS = [
   { id: 'toPrint', label: 'To print' },
   { id: 'pickup', label: 'Pickup' },
   { id: 'done', label: 'Done' },
+  { id: 'cancelled', label: 'Cancelled' },
 ];
 const CHARGER_TABS = [
   { id: 'available', label: 'Available' },
@@ -40,6 +42,10 @@ const PRINT_SUMMARY = {
   }),
   done: (list) => ({
     left: `${list.length} completed`,
+    right: fmtMoney(list.reduce((s, o) => s + o.sale, 0), true),
+  }),
+  cancelled: (list) => ({
+    left: `${list.length} cancelled`,
     right: fmtMoney(list.reduce((s, o) => s + o.sale, 0), true),
   }),
 };
@@ -69,12 +75,22 @@ export default function Queue() {
   const [productFilter, setProductFilter] = useState('all');
   const [expanded, setExpanded] = useState(null);
   const [savingKey, setSavingKey] = useState(null);
+  const [search, setSearch] = useState('');
+  // A short "it worked" message. An object, so the same text twice in a row
+  // still restarts the timer.
+  const [notice, setNotice] = useState(null);
+
+  useEffect(() => {
+    if (!notice) return undefined;
+    const t = setTimeout(() => setNotice(null), 4000);
+    return () => clearTimeout(t);
+  }, [notice]);
 
   const orders = useMemo(() => normalizePrint(rawPrint), [rawPrint]);
   const items = useMemo(() => normalizeTesla(rawTesla), [rawTesla]);
 
   const printBuckets = useMemo(() => {
-    const out = { toPrint: [], pickup: [], done: [] };
+    const out = { toPrint: [], pickup: [], done: [], cancelled: [] };
     for (const o of orders) {
       const b = queueBucket(o.status);
       if (b) out[b].push(o);
@@ -82,6 +98,7 @@ export default function Queue() {
     out.toPrint.sort((a, b) => (a.date && b.date ? a.date - b.date : 0));
     out.pickup.sort((a, b) => (a.date && b.date ? a.date - b.date : 0));
     out.done.sort((a, b) => (a.date && b.date ? b.date - a.date : 0));
+    out.cancelled.sort((a, b) => (a.date && b.date ? b.date - a.date : 0));
     return out;
   }, [orders]);
 
@@ -104,9 +121,17 @@ export default function Queue() {
     chargerBuckets.available.reduce((s, i) => s + i.buy, 0) +
     chargerBuckets.pending.reduce((s, i) => s + (i.sale || i.buy), 0);
 
-  const printList = printBuckets[printTab];
+  // Searching looks through every stage at once, so it replaces the tabs.
+  const searching = search.trim() !== '';
+  const found = useMemo(() => searchOrders(orders, search), [orders, search]);
+  const printList = searching ? found : printBuckets[printTab];
   const chargerList = chargerBuckets[chargerTab];
-  const printSummary = PRINT_SUMMARY[printTab](printList);
+  const printSummary = searching
+    ? {
+        left: `${found.length} order${found.length === 1 ? '' : 's'} found`,
+        right: fmtMoney(found.reduce((s, o) => s + o.sale, 0), true),
+      }
+    : PRINT_SUMMARY[printTab](printList);
 
   // Which products actually show up in the current status bucket, and how
   // many of each - so the chip row only ever offers filters that do
@@ -137,7 +162,8 @@ export default function Queue() {
 
   // Both hustles write through the same shape - POST, PIN retry on 401 - just
   // to a different endpoint. The store handles the optimistic update and
-  // rollback; `run` is whichever of its writes this is.
+  // rollback; `run` is whichever of its writes this is. Resolves to the error
+  // message, or null if it saved.
   async function sendWrite(kind, idValue, body, run) {
     const url = kind === 'print' ? '/api/order' : '/api/tesla';
 
@@ -179,26 +205,54 @@ export default function Queue() {
     setWriteError(null);
     try {
       await run(send);
+      return null;
     } catch (e) {
-      setWriteError(e.message);
+      return e.message;
     } finally {
       setSavingKey(null);
     }
   }
 
-  function saveWrite(kind, idValue, body) {
+  async function saveWrite(kind, idValue, body) {
     const patch = {
       ...(body.status !== undefined ? { Status: body.status } : {}),
       ...(body.salePrice !== undefined ? { 'Sale Price': body.salePrice } : {}),
     };
-    return sendWrite(kind, idValue, body, (send) => saveRow(kind, idValue, patch, send));
+    const failed = await sendWrite(kind, idValue, body, (send) => saveRow(kind, idValue, patch, send));
+    if (failed) setWriteError(failed);
+    return failed;
   }
 
-  function removeOrder(o) {
+  async function removeOrder(o) {
     setExpanded(null);
-    return sendWrite('print', o.id, { action: 'delete', orderId: o.id, item: o.item }, (send) =>
+    const failed = await sendWrite('print', o.id, { action: 'delete', orderId: o.id, item: o.item }, (send) =>
       removeRow('print', o.id, send)
     );
+    if (failed) setWriteError(failed);
+    else setNotice({ text: `${o.item} was removed.` });
+  }
+
+  async function cancelOrder(o) {
+    setExpanded(null);
+    const failed = await saveWrite('print', o.id, { orderId: o.id, status: 'Cancelled' });
+    if (!failed) setNotice({ text: `${o.item} was marked cancelled.` });
+  }
+
+  // The edit form shows its own error, next to what was typed.
+  async function editOrder(o, changes) {
+    const patch = {};
+    if (changes.item !== undefined) patch['Item / Model'] = changes.item;
+    if (changes.customer !== undefined) patch.Customer = changes.customer;
+    if (changes.notes !== undefined) patch.Notes = changes.notes;
+    if (changes.hours !== undefined) patch['Print Hrs'] = changes.hours;
+    if (changes.materialCost !== undefined) patch['Material Cost'] = changes.materialCost;
+    if (changes.otherCost !== undefined) patch['Other Costs'] = changes.otherCost;
+    if (changes.delivery !== undefined) patch.Delivery = changes.delivery;
+    const failed = await sendWrite('print', o.id, { action: 'edit', orderId: o.id, item: o.item, changes }, (send) =>
+      saveRow('print', o.id, patch, send)
+    );
+    if (!failed) setNotice({ text: `${changes.item || o.item} was updated.` });
+    return failed;
   }
 
   return (
@@ -235,12 +289,32 @@ export default function Queue() {
 
         {hustle === 'prints' ? (
           <>
-            <SegmentedTabs
-              options={PRINT_TABS.map((t) => ({ ...t, count: printBuckets[t.id].length }))}
-              value={printTab}
-              onChange={setPrintTab}
-              ariaLabel="Print queue stage"
-            />
+            <div className="search">
+              <input
+                type="text"
+                inputMode="search"
+                enterKeyHint="search"
+                autoComplete="off"
+                aria-label="Search orders"
+                placeholder="Search all orders by item or customer"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+              {search && (
+                <button type="button" className="clear" aria-label="Clear search" onClick={() => setSearch('')}>
+                  <Icon name="close" size={14} />
+                </button>
+              )}
+            </div>
+
+            {!searching && (
+              <SegmentedTabs
+                options={PRINT_TABS.map((t) => ({ ...t, count: printBuckets[t.id].length }))}
+                value={printTab}
+                onChange={setPrintTab}
+                ariaLabel="Print queue stage"
+              />
+            )}
 
             <div className="summary">
               <span>{printSummary.left}</span>
@@ -259,7 +333,10 @@ export default function Queue() {
                     onToggle={() => setExpanded((cur) => (cur === o.id ? null : o.id))}
                     onAdvance={(status) => saveWrite('print', o.id, { orderId: o.id, status })}
                     onEditPrice={(price) => saveWrite('print', o.id, { orderId: o.id, salePrice: price })}
+                    onEdit={(changes) => editOrder(o, changes)}
+                    onCancel={() => cancelOrder(o)}
                     onRemove={() => removeOrder(o)}
+                    showStatus={searching}
                     saving={savingKey === o.id}
                   />
                 ))}
@@ -327,9 +404,61 @@ export default function Queue() {
             )}
           </>
         )}
+        {notice && (
+          <div className="notice" role="status">
+            {notice.text}
+          </div>
+        )}
       </AppShell>
 
       <style jsx>{`
+        .search {
+          position: relative;
+          margin-bottom: 10px;
+        }
+        .search input {
+          width: 100%;
+          background: var(--surface);
+          border: 1px solid var(--line);
+          border-radius: 10px;
+          color: var(--ink);
+          font-size: 16px;
+          padding: 10px 44px 10px 13px;
+        }
+        .search input::placeholder {
+          color: var(--ink-2);
+          font-size: 14px;
+        }
+        .clear {
+          position: absolute;
+          top: 0;
+          right: 0;
+          bottom: 0;
+          width: 44px;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          background: none;
+          border: none;
+          color: var(--ink-2);
+        }
+        .notice {
+          position: fixed;
+          left: 16px;
+          right: 16px;
+          bottom: calc(86px + env(safe-area-inset-bottom, 0px));
+          z-index: 30;
+          max-width: 420px;
+          margin: 0 auto;
+          background: var(--surface-3);
+          border: 1px solid var(--accent);
+          border-radius: 12px;
+          color: var(--ink);
+          font-size: 13.5px;
+          font-weight: 600;
+          text-align: center;
+          padding: 12px 14px;
+        }
         .error {
           background: rgba(208, 59, 59, 0.12);
           border: 1px solid rgba(208, 59, 59, 0.35);

@@ -5,6 +5,7 @@
 // the bundle and write to the sheet directly.
 
 import { callScript } from '../../lib/appsScript';
+import { DELIVERY_OPTIONS } from '../../lib/print';
 
 const ALLOWED_STATUSES = [
   'Need to Print',
@@ -68,6 +69,39 @@ export default async function handler(req, res) {
       notes,
     });
     return res.status(created.status).json(created.body);
+  }
+
+  if (body.action === 'edit') {
+    const item = typeof body.item === 'string' ? body.item.trim() : '';
+    if (!body.orderId) return res.status(400).json({ error: 'Missing orderId.' });
+    if (!item) return res.status(400).json({ error: 'Missing item name.' });
+
+    const given = body.changes && typeof body.changes === 'object' ? body.changes : {};
+    const changes = {};
+    for (const k of ['item', 'customer', 'notes']) {
+      if (typeof given[k] === 'string') changes[k] = given[k].trim();
+    }
+    if (changes.item === '') return res.status(400).json({ error: 'Item name can’t be empty.' });
+    for (const k of ['hours', 'materialCost', 'otherCost']) {
+      if (given[k] === undefined) continue;
+      const n = Number(given[k]);
+      if (!Number.isFinite(n) || n < 0 || (k === 'hours' && n === 0)) {
+        return res.status(400).json({
+          error: k === 'hours' ? 'Print hours must be a positive number.' : 'Costs must be zero or more.',
+        });
+      }
+      changes[k] = n;
+    }
+    if (given.delivery !== undefined) {
+      if (!DELIVERY_OPTIONS.some((d) => d.id === given.delivery)) {
+        return res.status(400).json({ error: 'Pick a delivery option from the list.' });
+      }
+      changes.delivery = given.delivery;
+    }
+    if (!Object.keys(changes).length) return res.status(400).json({ error: 'Nothing to update.' });
+
+    const edited = await callScript(url, { action: 'editOrder', token, orderId: body.orderId, item, changes });
+    return res.status(edited.status).json(edited.body);
   }
 
   if (body.action === 'delete') {

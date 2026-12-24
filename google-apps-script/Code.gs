@@ -37,6 +37,8 @@ const ALLOWED_STATUSES = [
   'Cancelled',
 ];
 
+const DELIVERY_OPTIONS = ['Montreal', 'Ottawa', 'Delivery (Extra $)', 'Etsy'];
+
 const TESLA_STATUSES = ['Available', 'Pending Pickup', 'Sold'];
 
 function doGet(e) {
@@ -72,6 +74,8 @@ function handle(e) {
         return json(updateOrder(p));
       case 'createOrder':
         return json(createOrder(p));
+      case 'editOrder':
+        return json(editOrder(p));
       case 'deleteOrder':
         return json(deleteOrder(p));
       case 'updateTeslaItem':
@@ -334,6 +338,117 @@ function createOrder(p) {
   }
 }
 
+// Finds an order by ID and checks it is still the item the site was showing. IDs
+// follow the row number, so if rows were moved by hand since the page loaded the
+// same ID can belong to a different order. Expects display values.
+function findOrder(values, headerIdx, cols, orderId, item) {
+  for (let i = headerIdx + 1; i < values.length; i += 1) {
+    if (String(values[i][cols['Order ID']]).trim() !== orderId) continue;
+    // The site shows a blank item as "Untitled".
+    const found = String(values[i][cols['Item / Model']]).trim() || 'Untitled';
+    if (found !== item) {
+      return { error: orderId + ' is now "' + found + '" in the sheet, so nothing was changed. Refresh and try again.' };
+    }
+    return { rowIdx: i };
+  }
+  return { error: 'No order with id ' + orderId };
+}
+
+// Sheets reads text starting with = or + as a formula, so a note like
+// "+1 514..." would turn into a number or an error. A leading ' keeps it text.
+function asText(v) {
+  const s = String(v === undefined || v === null ? '' : v).trim();
+  return /^[=+]/.test(s) ? "'" + s : s;
+}
+
+// Corrects the typed-in details of one print order. `changes` holds only the
+// fields being changed. Everything is checked before the first cell is written,
+// so a rejected edit never leaves an order half changed.
+function editOrder(p) {
+  const orderId = String(p.orderId || '').trim();
+  if (!orderId) return { error: 'Missing orderId' };
+  const item = String(p.item || '').trim();
+  if (!item) return { error: 'Missing item' };
+  const changes = p.changes || {};
+  const has = function (k) {
+    return changes[k] !== undefined && changes[k] !== null;
+  };
+
+  const writes = {};
+  if (has('item')) {
+    if (!String(changes.item).trim()) return { error: 'Item name cannot be empty' };
+    writes['Item / Model'] = asText(changes.item);
+  }
+  if (has('customer')) writes.Customer = asText(changes.customer);
+  if (has('notes')) writes.Notes = asText(changes.notes);
+  if (has('hours')) {
+    const hours = Number(changes.hours);
+    if (!(hours > 0)) return { error: 'hours must be a positive number' };
+    writes['Print Hrs'] = hours;
+  }
+  const costs = { materialCost: 'Material Cost', otherCost: 'Other Costs' };
+  for (const k in costs) {
+    if (!has(k)) continue;
+    const cost = Number(changes[k]);
+    if (!(cost >= 0)) return { error: k + ' must be zero or more' };
+    writes[costs[k]] = cost;
+  }
+  if (has('delivery')) {
+    if (DELIVERY_OPTIONS.indexOf(changes.delivery) === -1) {
+      return { error: 'Delivery must be one of: ' + DELIVERY_OPTIONS.join(', ') };
+    }
+    writes.Delivery = changes.delivery;
+  }
+  if (!Object.keys(writes).length) return { error: 'Nothing to update' };
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+
+  try {
+    const sheet = SpreadsheetApp.openById(SHEET_ID).getSheetByName(ORDERS_TAB);
+    if (!sheet) return { error: 'Tab "' + ORDERS_TAB + '" not found' };
+
+    const values = sheet.getDataRange().getDisplayValues();
+    const headerIdx = findHeaderRow(values);
+    if (headerIdx === -1) return { error: 'Could not find a header row' };
+
+    const cols = columnMap(values[headerIdx]);
+    if (cols['Order ID'] === undefined || cols['Item / Model'] === undefined) {
+      return { error: 'Sheet is missing an "Order ID" or "Item / Model" column' };
+    }
+
+    const match = findOrder(values, headerIdx, cols, orderId, item);
+    if (match.error) return match;
+
+    // Same pairing createOrder uses: Etsy is both the platform and the delivery.
+    if (writes.Delivery && cols.Platform !== undefined) {
+      const platform = String(values[match.rowIdx][cols.Platform]).trim();
+      if (writes.Delivery === 'Etsy') writes.Platform = 'Etsy';
+      else if (platform === 'Etsy') writes.Platform = 'Facebook';
+    }
+
+    const sheetRow = match.rowIdx + 1;
+    const formulas = sheet.getRange(sheetRow, 1, 1, values[headerIdx].length).getFormulas()[0];
+    const names = Object.keys(writes);
+    for (let i = 0; i < names.length; i += 1) {
+      const c = cols[names[i]];
+      if (c === undefined) return { error: 'Sheet is missing a "' + names[i] + '" column' };
+      if (formulas[c] !== '') {
+        return { error: names[i] + ' is a formula on ' + orderId + ', so nothing was changed. Edit it in the sheet.' };
+      }
+    }
+    names.forEach(function (name) {
+      sheet.getRange(sheetRow, cols[name] + 1).setValue(writes[name]);
+    });
+
+    SpreadsheetApp.flush();
+
+    return { ok: true, orderId: orderId, row: sheetRow, changed: names };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 // Removes one print order by emptying its row, never by deleting the row.
 // Order ID is a formula built from the row number, so deleting a row would
 // silently renumber every order below it. Emptying the typed-in cells makes the
@@ -365,22 +480,10 @@ function deleteOrder(p) {
       return { error: 'Sheet is missing an "Order ID" or "Item / Model" column' };
     }
 
-    let rowIdx = -1;
-    for (let i = headerIdx + 1; i < values.length; i += 1) {
-      if (String(values[i][cols['Order ID']]).trim() === orderId) {
-        rowIdx = i;
-        break;
-      }
-    }
-    if (rowIdx === -1) return { error: 'No order with id ' + orderId };
+    const match = findOrder(values, headerIdx, cols, orderId, item);
+    if (match.error) return match;
 
-    // The site shows a blank item as "Untitled".
-    const found = String(values[rowIdx][cols['Item / Model']]).trim() || 'Untitled';
-    if (found !== item) {
-      return { error: orderId + ' is now "' + found + '" in the sheet, so nothing was removed. Refresh and try again.' };
-    }
-
-    const sheetRow = rowIdx + 1;
+    const sheetRow = match.rowIdx + 1;
     const formulas = sheet.getRange(sheetRow, 1, 1, values[headerIdx].length).getFormulas()[0];
     Object.keys(cols).forEach(function (name) {
       const c = cols[name];

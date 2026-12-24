@@ -9,6 +9,7 @@ import InventoryStatusList from '../components/InventoryStatusList';
 import ProfitCalendar from '../components/ProfitCalendar';
 import RangeTabs from '../components/RangeTabs';
 import RecordFeed from '../components/RecordFeed';
+import ReportCard from '../components/ReportCard';
 import Skeleton from '../components/Skeleton';
 import StackedColumnChart from '../components/StackedColumnChart';
 import StatTile from '../components/StatTile';
@@ -268,6 +269,10 @@ export default function Stats() {
             ))}
           </div>
         )}
+
+        <div className="block">
+          <ReportCard orders={orders} items={items} equipment={equipment} />
+        </div>
 
         <div className="block">
           <Card title="Revenue by month" note={hustle === 'chargers' ? 'profit vs cost of goods' : 'profit vs cost'}>

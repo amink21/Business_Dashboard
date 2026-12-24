@@ -144,6 +144,13 @@ Range presets default to **All time**. Every completed print order lands in a tw
 window, so `30 days` there honestly shows $0 closed and only the open pipeline; the charger
 side is still selling, so its shorter ranges are populated.
 
+## Year-end report
+
+Stats -> Year-end report builds a PDF in the browser: totals, month by month, breakdowns, and
+every sale. `lib/report.js` works out the numbers and `lib/reportPdf.js` draws them. Prints are
+dated by order date (the sheet has no completion date), chargers by sale date. Sales missing a
+price or date are left out and named in the report.
+
 ## Password
 
 Set `DASHBOARD_PASSWORD` and the whole site is behind a sign-in screen. Leave it blank and
@@ -209,6 +216,13 @@ writing isn't configured.
 
 Then the status pill on each payment row becomes a picker. Choosing a status updates the row
 on screen immediately, writes to the sheet, and rolls back with an error if the sheet refuses.
+
+### Editing and cancelling a print order
+
+Queue -> Details -> Edit changes the item, customer, print time, costs, delivery and notes. Only
+the changed fields are sent, and a cell that holds a formula is never written over. Switching
+delivery to or from Etsy moves the Platform with it. "Mark cancelled" moves an order to the
+Cancelled tab, where it can be put back.
 
 ### Removing a print order
 

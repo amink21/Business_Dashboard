@@ -9,19 +9,13 @@ import PastItems from '../components/PastItems';
 import SegmentedTabs from '../components/SegmentedTabs';
 import { fmtMoney } from '../lib/data';
 import { openCount } from '../lib/home';
-import { itemHistory, itemKey, lastLike, matchItems, normalize, summarize } from '../lib/print';
+import { DELIVERY_OPTIONS, itemHistory, itemKey, lastLike, matchItems, normalize, summarize } from '../lib/print';
 import { refresh, useSheetData } from '../lib/sheetStore';
 import { normalize as normalizeTesla } from '../lib/tesla';
 
 const HUSTLES = [
   { id: 'prints', label: 'Prints' },
   { id: 'chargers', label: 'Chargers' },
-];
-const DELIVERY_OPTIONS = [
-  { id: 'Montreal', label: 'Montreal' },
-  { id: 'Ottawa', label: 'Ottawa' },
-  { id: 'Delivery (Extra $)', label: 'Delivery' },
-  { id: 'Etsy', label: 'Etsy' },
 ];
 
 // What the print form starts from, and goes back to once a job is added.
